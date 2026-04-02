@@ -1,0 +1,5 @@
+{
+  "name": "ATP-LTP Option Chain Scanner",
+  "description": "Advanced algorithmic trading scanner for Kotak Neo ecosystem, leveraging ATP-LTP relationships and OI dynamics for high-probability signals.",
+  "requestFramePermissions": []
+}

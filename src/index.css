@@ -1,0 +1,30 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Space+Mono:wght@400;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Space Mono", ui-monospace, SFMono-Regular, monospace;
+  
+  --color-trading-bg: #0a0d12;
+  --color-call-bg: #0d2018;
+  --color-put-bg: #200d14;
+  --color-signal-yellow: #ffd740;
+  --color-signal-amber: #2a2200;
+}
+
+@layer base {
+  body {
+    @apply bg-trading-bg text-gray-100 font-sans antialiased;
+  }
+}
+
+.pulsing-dot {
+  @apply w-2 h-2 rounded-full bg-red-500;
+  animation: pulse 1.5s infinite;
+}
+
+@keyframes pulse {
+  0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+  70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
+  100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+}
