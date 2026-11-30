@@ -14,7 +14,7 @@ const __dirname = path.dirname(__filename);
 async function startServer() {
   const app = express();
   const server = http.createServer(app);
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT ?? 3000);
 
   app.disable('x-powered-by');
   app.use(express.json({ limit: '1mb' }));
@@ -79,7 +79,7 @@ async function startServer() {
     if (neoWs) neoWs.close();
 
     // V2 WebSocket URL (usually static or provided in login)
-    const wsUrl = 'wss://neo-socket.kotaksecurities.com/';
+    const wsUrl = process.env.KOTAK_NEO_WS_URL ?? 'wss://neo-socket.kotaksecurities.com/';
     
     neoWs = new WebSocket(wsUrl, {
       headers: {
@@ -151,6 +151,14 @@ async function startServer() {
   }
 
   // API Routes
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      authenticated: Boolean(sessionData),
+      scripMasterReady: scripMaster.length > 0,
+    });
+  });
+
   app.post('/api/login/step1', async (req, res) => {
     const { mobileNumber, password, totp, accessToken } = req.body;
     if (!mobileNumber || !password || !totp || !accessToken) {
