@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateSignals } from '../src/signalLogic.ts';
+import { Scrip } from '../src/types.ts';
 
 const quote = (ltp, atp, oiChange) => ({ ltp, atp, oi: 1000, oiChange, v: 1 });
-const chain = [
+const chain: Scrip[] = [
   { pSymbol: 'ATM_CE', pTrdSymbol: 'NIFTY', lExpiryDate: '1', dStrikePrice: '100', pOptionType: 'CE', pInstType: 'OPTIDX' },
   { pSymbol: 'ITM_CE', pTrdSymbol: 'NIFTY', lExpiryDate: '1', dStrikePrice: '50', pOptionType: 'CE', pInstType: 'OPTIDX' },
 ];
