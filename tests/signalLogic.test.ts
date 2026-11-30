@@ -11,7 +11,7 @@ const chain = [
 test('generates a call signal only when all conditions pass', () => {
   const signals = generateSignals(
     100,
-    chain.map(item => item.pSymbol === 'ATM_CE' ? { ...item, dStrikePrice: '100' } : { ...item, dStrikePrice: '50' }),
+    chain,
     { ATM_CE: quote(10, 20, 0), ITM_CE: quote(100, 105, -1) },
     [90, 91, 92, 93, 94, 95, 96, 97],
     [],
@@ -33,7 +33,7 @@ test('does not duplicate an existing signal', () => {
   }];
   const signals = generateSignals(
     100,
-    chain.map(item => item.pSymbol === 'ATM_CE' ? { ...item, dStrikePrice: '100' } : { ...item, dStrikePrice: '50' }),
+    chain,
     { ATM_CE: quote(10, 20, 0), ITM_CE: quote(100, 105, -1) },
     [90, 91, 92, 93, 94, 95, 96, 97],
     existing,
