@@ -10,9 +10,9 @@ const chain = [
 
 test('generates a call signal only when all conditions pass', () => {
   const signals = generateSignals(
-    50,
-    chain,
-    { ATM_CE: quote(10, 10, 0), ITM_CE: quote(5, 8, -1) },
+    100,
+    chain.map(item => item.pSymbol === 'ATM_CE' ? { ...item, dStrikePrice: '100' } : { ...item, dStrikePrice: '50' }),
+    { ATM_CE: quote(10, 20, 0), ITM_CE: quote(100, 105, -1) },
     [90, 91, 92, 93, 94, 95, 96, 97],
     [],
     new Date('2026-01-01T10:20:30Z'),
@@ -32,9 +32,9 @@ test('does not duplicate an existing signal', () => {
     details: { itmDiff: 3, atmDiff: 5, sma5: 94, sma8: 92 },
   }];
   const signals = generateSignals(
-    50,
-    chain,
-    { ATM_CE: quote(10, 10, 0), ITM_CE: quote(5, 8, -1) },
+    100,
+    chain.map(item => item.pSymbol === 'ATM_CE' ? { ...item, dStrikePrice: '100' } : { ...item, dStrikePrice: '50' }),
+    { ATM_CE: quote(10, 20, 0), ITM_CE: quote(100, 105, -1) },
     [90, 91, 92, 93, 94, 95, 96, 97],
     existing,
   );
