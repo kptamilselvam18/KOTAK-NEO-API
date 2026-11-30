@@ -191,6 +191,13 @@ export default function App() {
     return () => clearInterval(interval);
   }, [isLoggedIn, expiries.length]);
 
+  useEffect(() => {
+    if (isLoggedIn && scripStatus.isReady) {
+      setSelectedExpiry('');
+      fetchExpiries();
+    }
+  }, [symbol]);
+
   const fetchExpiries = async () => {
     try {
       const res = await axios.get(`/api/expiries?symbol=${symbol}`);
@@ -235,6 +242,28 @@ export default function App() {
     setIsScanning(false);
     if (scanTimerRef.current) clearTimeout(scanTimerRef.current);
     addLog('Scanner stopped');
+  };
+
+  const handleLogout = async () => {
+    isScanningRef.current = false;
+    if (scanTimerRef.current) clearTimeout(scanTimerRef.current);
+    try {
+      await axios.post('/api/logout');
+    } catch {
+      addLog('Logout request failed; clearing local session');
+    } finally {
+      wsRef.current?.close();
+      setIsScanning(false);
+      setIsLoggedIn(false);
+      setAuthStep(1);
+      setViewData({ viewToken: '', viewSid: '' });
+      setCredentials({ mobileNumber: '', password: '', totp: '', accessToken: '', mpin: '' });
+      setOptionChain([]);
+      setQuotes({});
+      setSignals([]);
+      setSpotPrice(null);
+      addLog('Session cleared');
+    }
   };
 
   const fetchData = useCallback(async () => {
@@ -511,10 +540,11 @@ export default function App() {
             )}
           </div>
           <button 
-            onClick={() => window.location.reload()}
+            onClick={handleLogout}
+            title="Log out"
             className="p-2 hover:bg-gray-800 rounded-lg transition-colors text-gray-400"
           >
-            <RefreshCw className="w-4 h-4" />
+            <LogIn className="w-4 h-4" />
           </button>
         </div>
       </header>
