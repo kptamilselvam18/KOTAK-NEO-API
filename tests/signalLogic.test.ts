@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateSignals } from '../src/signalLogic.ts';
-import { Scrip } from '../src/types.ts';
+import { Scrip, Signal } from '../src/types.ts';
 
 const quote = (ltp, atp, oiChange) => ({ ltp, atp, oi: 1000, oiChange, v: 1 });
 const chain: Scrip[] = [
@@ -24,7 +24,7 @@ test('generates a call signal only when all conditions pass', () => {
 });
 
 test('does not duplicate an existing signal', () => {
-  const existing = [{
+  const existing: Signal[] = [{
     id: 'ITM_CE-50-CE-old',
     strike: 50,
     type: 'CALL',
