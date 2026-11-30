@@ -1,7 +1,3 @@
-import { GoogleGenAI } from "@google/genai";
-
-export const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-
 export const KOTAK_NEO_CONFIG = {
   FIN_KEY: 'neotradeapi',
   LOGIN_URL: 'https://mis.kotaksecurities.com/login/1.0/tradeApiLogin',

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { Signal, Quote, Scrip } from './types';
+import { generateSignals } from './signalLogic';
 
 export default function App() {
   // Auth State
@@ -23,7 +24,7 @@ export default function App() {
   const [authStep, setAuthStep] = useState(1);
   const [credentials, setCredentials] = useState({
     mobileNumber: '',
-    password: '',
+    ucc: '',
     totp: '',
     accessToken: '',
     mpin: ''
@@ -52,6 +53,20 @@ export default function App() {
 
   const wsRef = useRef<WebSocket | null>(null);
   const scanTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const isScanningRef = useRef(false);
+  const futuresHistoryRef = useRef<number[]>([]);
+  const signalsRef = useRef<Signal[]>([]);
+  const optionChainRef = useRef<any[]>([]);
+  const quotesRef = useRef<Record<string, Quote>>({});
+
+  useEffect(() => { isScanningRef.current = isScanning; }, [isScanning]);
+  useEffect(() => { futuresHistoryRef.current = futuresHistory; }, [futuresHistory]);
+  useEffect(() => { signalsRef.current = signals; }, [signals]);
+  useEffect(() => { optionChainRef.current = optionChain; }, [optionChain]);
+  useEffect(() => { quotesRef.current = quotes; }, [quotes]);
+  useEffect(() => () => {
+    if (scanTimerRef.current) clearTimeout(scanTimerRef.current);
+  }, []);
 
   const addLog = (msg: string) => {
     setLogs(prev => [{ time: format(new Date(), 'HH:mm:ss'), msg }, ...prev].slice(0, 50));
@@ -177,6 +192,13 @@ export default function App() {
     return () => clearInterval(interval);
   }, [isLoggedIn, expiries.length]);
 
+  useEffect(() => {
+    if (isLoggedIn && scripStatus.isReady) {
+      setSelectedExpiry('');
+      fetchExpiries();
+    }
+  }, [symbol]);
+
   const fetchExpiries = async () => {
     try {
       const res = await axios.get(`/api/expiries?symbol=${symbol}`);
@@ -189,6 +211,11 @@ export default function App() {
 
   // Scanning Logic
   const startScanning = async () => {
+    if (!selectedExpiry) {
+      addNotification('Select an expiry before starting the scanner', 'error');
+      return;
+    }
+    isScanningRef.current = true;
     setIsScanning(true);
     addLog(`Scanner started for ${symbol} - ${selectedExpiry}`);
     addNotification(`Scanning ${symbol}...`, 'info');
@@ -212,13 +239,36 @@ export default function App() {
   };
 
   const stopScanning = () => {
+    isScanningRef.current = false;
     setIsScanning(false);
     if (scanTimerRef.current) clearTimeout(scanTimerRef.current);
     addLog('Scanner stopped');
   };
 
+  const handleLogout = async () => {
+    isScanningRef.current = false;
+    if (scanTimerRef.current) clearTimeout(scanTimerRef.current);
+    try {
+      await axios.post('/api/logout');
+    } catch {
+      addLog('Logout request failed; clearing local session');
+    } finally {
+      wsRef.current?.close();
+      setIsScanning(false);
+      setIsLoggedIn(false);
+      setAuthStep(1);
+      setViewData({ viewToken: '', viewSid: '' });
+      setCredentials({ mobileNumber: '', ucc: '', totp: '', accessToken: '', mpin: '' });
+      setOptionChain([]);
+      setQuotes({});
+      setSignals([]);
+      setSpotPrice(null);
+      addLog('Session cleared');
+    }
+  };
+
   const fetchData = useCallback(async () => {
-    if (!isScanning) return;
+    if (!isScanningRef.current) return;
 
     try {
       // 1. Get Spot Price
@@ -228,11 +278,13 @@ export default function App() {
       setSpotPrice(currentSpot);
 
       // 2. Update Futures History for SMA
-      setFuturesHistory(prev => [...prev, currentSpot].slice(-20));
+      const nextHistory = [...futuresHistoryRef.current, currentSpot].slice(-20);
+      futuresHistoryRef.current = nextHistory;
+      setFuturesHistory(nextHistory);
 
-      // 3. Run Signaling Logic (Now triggered by quotes state changes or periodic check)
+      // 3. Run signaling logic using the latest refs, not a stale timer closure.
       const atmStrike = Math.round(currentSpot / 50) * 50;
-      runSignalingLogic(currentSpot, atmStrike, optionChain, quotes);
+      runSignalingLogic(currentSpot, atmStrike, optionChainRef.current, quotesRef.current);
 
       addLog(`Spot updated: ${currentSpot}`);
     } catch (err: any) {
@@ -249,62 +301,29 @@ export default function App() {
     }
 
     // Polling only for spot price now, quotes come via WS
-    scanTimerRef.current = setTimeout(fetchData, refreshInterval * 1000);
+    if (isScanningRef.current) {
+      scanTimerRef.current = setTimeout(fetchData, Math.max(1, refreshInterval) * 1000);
+    }
   }, [isScanning, symbol, selectedExpiry, strikeRange, refreshInterval, optionChain, quotes]);
 
-  const runSignalingLogic = (spot: number, atm: number, chain: any[], currentQuotes: Record<string, Quote>) => {
-    const newSignals: Signal[] = [];
-    
-    // Calculate SMA
-    const sma5 = futuresHistory.length >= 5 ? futuresHistory.slice(-5).reduce((a, b) => a + b, 0) / 5 : 0;
-    const sma8 = futuresHistory.length >= 8 ? futuresHistory.slice(-8).reduce((a, b) => a + b, 0) / 8 : 0;
+  const runSignalingLogic = (spot: number, _atm: number, chain: any[], currentQuotes: Record<string, Quote>) => {
+    const newSignals = generateSignals(
+      spot,
+      chain as Scrip[],
+      currentQuotes,
+      futuresHistoryRef.current,
+      signalsRef.current,
+    );
 
-    chain.forEach(scrip => {
-      const quote = currentQuotes[scrip.pSymbol];
-      if (!quote || quote.ltp === 0) return;
-
-      const strike = parseFloat(scrip.dStrikePrice);
-      const isCall = scrip.pOptionType === 'CE';
-      const isItm = isCall ? strike < atm : strike > atm;
-
-      if (!isItm) return;
-
-      const atmScrip = chain.find(s => parseFloat(s.dStrikePrice) === atm && s.pOptionType === scrip.pOptionType);
-      const atmQuote = atmScrip ? currentQuotes[atmScrip.pSymbol] : null;
-
-      if (!atmQuote || atmQuote.ltp === 0) return;
-
-      const itmDiff = quote.atp - quote.ltp;
-      const atmDiff = atmQuote.atp - atmQuote.ltp;
-
-      const conditions = {
-        spotAtp: isCall ? spot < quote.atp : spot > quote.atp,
-        relativeStrength: itmDiff < atmDiff,
-        momentum: isCall ? sma5 > sma8 : sma5 < sma8,
-        shortCovering: quote.oiChange < 0
-      };
-
-      if (Object.values(conditions).every(v => v)) {
-        const signalId = `${scrip.pSymbol}-${strike}-${scrip.pOptionType}`;
-        // Only add if not already in recent signals
-        if (!signals.some(s => s.id.startsWith(signalId))) {
-          const signal: Signal = {
-            id: `${signalId}-${Date.now()}`,
-            strike,
-            type: isCall ? 'CALL' : 'PUT',
-            timestamp: format(new Date(), 'HH:mm:ss'),
-            conditions,
-            details: { itmDiff, atmDiff, sma5, sma8 }
-          };
-          newSignals.push(signal);
-          addNotification(`NEW SIGNAL: ${strike} ${signal.type}`, 'success');
-          addLog(`Signal Triggered: ${strike} ${signal.type}`);
-        }
-      }
-    });
+    for (const signal of newSignals) {
+      addNotification(`NEW SIGNAL: ${signal.strike} ${signal.type}`, 'success');
+      addLog(`Signal Triggered: ${signal.strike} ${signal.type}`);
+    }
 
     if (newSignals.length > 0) {
-      setSignals(prev => [...newSignals, ...prev].slice(0, 20));
+      const nextSignals = [...newSignals, ...signalsRef.current].slice(0, 20);
+      signalsRef.current = nextSignals;
+      setSignals(nextSignals);
     }
   };
 
@@ -358,14 +377,14 @@ export default function App() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-gray-500 uppercase mb-1.5 ml-1">Password / UCC</label>
+                <label className="block text-xs font-medium text-gray-500 uppercase mb-1.5 ml-1">Client Code / UCC</label>
                 <input 
                   type="password"
                   required
                   className="w-full bg-gray-950 border border-gray-800 rounded-xl px-4 py-3 focus:outline-none focus:border-blue-500 transition-colors"
                   placeholder="Your account password"
-                  value={credentials.password}
-                  onChange={e => setCredentials({...credentials, password: e.target.value})}
+                  value={credentials.ucc}
+                  onChange={e => setCredentials({...credentials, ucc: e.target.value})}
                 />
               </div>
               <div>
@@ -484,10 +503,11 @@ export default function App() {
             )}
           </div>
           <button 
-            onClick={() => window.location.reload()}
+            onClick={handleLogout}
+            title="Log out"
             className="p-2 hover:bg-gray-800 rounded-lg transition-colors text-gray-400"
           >
-            <RefreshCw className="w-4 h-4" />
+            <LogIn className="w-4 h-4" />
           </button>
         </div>
       </header>
@@ -540,8 +560,9 @@ export default function App() {
                   <label className="block text-[10px] font-bold text-gray-600 uppercase mb-1.5">Refresh (s)</label>
                   <input 
                     type="number"
+                    min="1"
                     value={refreshInterval}
-                    onChange={e => setRefreshInterval(parseInt(e.target.value || '0'))}
+                    onChange={e => setRefreshInterval(Math.max(1, parseInt(e.target.value || '1')))}
                     className="w-full bg-gray-950 border border-gray-800 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
                   />
                 </div>

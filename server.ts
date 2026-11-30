@@ -14,16 +14,24 @@ const __dirname = path.dirname(__filename);
 async function startServer() {
   const app = express();
   const server = http.createServer(app);
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT ?? 3000);
 
-  app.use(express.json());
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '1mb' }));
   app.use(compression());
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
 
   // In-memory store
   let scripMaster: any[] = [];
   let isDownloading = false;
   let downloadProgress = 0;
   let sessionData: any = null;
+  let neoWsReconnectTimer: NodeJS.Timeout | null = null;
 
   // WebSocket Server for Frontend
   const wss = new WebSocketServer({ noServer: true });
@@ -47,12 +55,13 @@ async function startServer() {
         const data = JSON.parse(message.toString());
         if (data.type === 'subscribe' && neoWs && neoWs.readyState === WebSocket.OPEN) {
           // Relay subscription to Kotak Neo
-          const subMsg = {
-            type: 'sub',
-            tokens: data.tokens,
-            depth: false
-          };
-          neoWs.send(JSON.stringify(subMsg));
+          const inputtoken = data.tokens
+            .map((token: string) => token.includes('|') ? token : `nse_fo|${token}`)
+            .join(',');
+          neoWs.send(JSON.stringify({
+            event: 'subscribeScripsLite',
+            inputtoken
+          }));
           console.log(`Subscribed to ${data.tokens.length} tokens`);
         }
       } catch (err) {
@@ -71,19 +80,25 @@ async function startServer() {
     if (neoWs) neoWs.close();
 
     // V2 WebSocket URL (usually static or provided in login)
-    const wsUrl = 'wss://neo-socket.kotaksecurities.com/';
+    const rawFeedUrl = session.feedUrl || process.env.KOTAK_NEO_WS_URL;
+    if (!rawFeedUrl) {
+      console.error('Kotak Neo login did not return feedUrl');
+      return;
+    }
+    const wsUrl = rawFeedUrl.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:');
     
-    neoWs = new WebSocket(wsUrl, {
-      headers: {
-        'Authorization': `Bearer ${session.token}`,
-        'sid': session.sid,
-        'neo-fin-key': 'neotradeapi'
-      }
-    });
+    neoWs = new WebSocket(wsUrl);
 
     neoWs.on('open', () => {
       console.log('Connected to Kotak Neo WebSocket');
-      // Send initial handshake if needed
+      neoWs?.send(JSON.stringify({
+        user: session.ucc,
+        auth: session.sid,
+        format: 'native_batch',
+        source: 'NEOTRADEAPI',
+        sdk_version: 1.1,
+        sdk_date: new Date().toISOString().slice(0, 10)
+      }));
     });
 
     neoWs.on('message', (data) => {
@@ -110,8 +125,11 @@ async function startServer() {
     });
 
     neoWs.on('close', () => {
-      console.log('Neo WS Closed. Reconnecting...');
-      setTimeout(() => connectToNeoWs(session), 5000);
+      console.log('Neo WS Closed.');
+      if (sessionData) {
+        if (neoWsReconnectTimer) clearTimeout(neoWsReconnectTimer);
+        neoWsReconnectTimer = setTimeout(() => connectToNeoWs(session), 5000);
+      }
     });
   }
 
@@ -119,6 +137,7 @@ async function startServer() {
     // Simplified V2 Binary Parser (Example offsets)
     // Type 1 (LTP): [1 byte type, 4 bytes token, 4 bytes LTP]
     // Type 2 (Quotes): [1 byte type, 4 bytes token, 4 bytes LTP, 4 bytes ATP, 4 bytes OI, ...]
+    if (buffer.length < 9) return null;
     const type = buffer.readUInt8(0);
     if (type === 1) {
       return {
@@ -126,6 +145,7 @@ async function startServer() {
         ltp: buffer.readInt32LE(5) / 100
       };
     } else if (type === 2) {
+      if (buffer.length < 21) return null;
       return {
         token: buffer.readUInt32LE(1).toString(),
         ltp: buffer.readInt32LE(5) / 100,
@@ -138,12 +158,23 @@ async function startServer() {
   }
 
   // API Routes
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      authenticated: Boolean(sessionData),
+      scripMasterReady: scripMaster.length > 0,
+    });
+  });
+
   app.post('/api/login/step1', async (req, res) => {
-    const { mobileNumber, password, totp, accessToken } = req.body;
+    const { mobileNumber, ucc, totp, accessToken } = req.body;
+    if (!mobileNumber || !ucc || !totp || !accessToken) {
+      return res.status(400).json({ message: 'mobileNumber, ucc, totp, and accessToken are required' });
+    }
     try {
       const response = await axios.post('https://mis.kotaksecurities.com/login/1.0/tradeApiLogin', {
         mobileNumber,
-        password,
+        ucc,
         totp
       }, {
         headers: {
@@ -160,6 +191,9 @@ async function startServer() {
 
   app.post('/api/login/step2', async (req, res) => {
     const { mpin, viewToken, viewSid, accessToken } = req.body;
+    if (!mpin || !viewToken || !viewSid || !accessToken) {
+      return res.status(400).json({ message: 'mpin and temporary login tokens are required' });
+    }
     try {
       const response = await axios.post('https://mis.kotaksecurities.com/login/1.0/tradeApiValidate', {
         mpin
@@ -178,7 +212,9 @@ async function startServer() {
           token: response.data.data.token,
           sid: response.data.data.sid,
           baseUrl: response.data.data.baseUrl,
-          accessToken
+          feedUrl: response.data.data.feedUrl,
+          accessToken,
+          ucc: req.body.ucc
         };
         
         // Start background download of scrip master
@@ -235,7 +271,7 @@ async function startServer() {
     try {
       const pathsResponse = await axios.get(`${session.baseUrl}/script-details/1.0/masterscrip/file-paths`, {
         headers: {
-          'Authorization': `Bearer ${session.token}`,
+          'Authorization': session.accessToken,
           'sid': session.sid,
           'neo-fin-key': 'neotradeapi'
         }
@@ -254,17 +290,42 @@ async function startServer() {
         .on('data', (data: any) => {
           results.push(data);
         })
+        .on('error', (error: Error) => {
+          isDownloading = false;
+          downloadProgress = 0;
+          console.error('Scrip master stream error:', error);
+        })
         .on('end', () => {
           scripMaster = results;
           isDownloading = false;
+          downloadProgress = 100;
           console.log(`Scrip master loaded: ${scripMaster.length} records`);
         });
 
-    } catch (error) {
-      console.error('Error downloading scrip master:', error);
+    } catch (error: any) {
+      const status = error.response?.status;
+      const message = error.response?.data?.message || error.message || 'unknown error';
+      console.error(`Error downloading scrip master [${status ?? 'network'}]: ${message}`);
       isDownloading = false;
+      downloadProgress = 0;
     }
   }
+
+  app.post('/api/logout', (_req, res) => {
+    if (neoWsReconnectTimer) {
+      clearTimeout(neoWsReconnectTimer);
+      neoWsReconnectTimer = null;
+    }
+    if (neoWs) {
+      neoWs.close();
+      neoWs = null;
+    }
+    sessionData = null;
+    scripMaster = [];
+    isDownloading = false;
+    downloadProgress = 0;
+    res.json({ ok: true });
+  });
 
   // Proxy for Kotak Neo APIs to avoid CORS
   app.all('/api/proxy/*', async (req, res) => {
@@ -280,7 +341,8 @@ async function startServer() {
         data: req.body,
         params: req.query,
         headers: {
-          'Authorization': `Bearer ${sessionData.token}`,
+          'Authorization': sessionData.accessToken,
+          'Auth': sessionData.token,
           'sid': sessionData.sid,
           'neo-fin-key': 'neotradeapi',
           'Content-Type': 'application/json'
@@ -291,7 +353,7 @@ async function startServer() {
       const status = error.response?.status;
       const data = error.response?.data;
       
-      console.error(`Proxy Error [${status}] for ${url}:`, JSON.stringify(data));
+      console.error(`Proxy Error [${status}] for ${url}: ${data?.message || 'upstream request failed'}`);
       
       // If 424 or 401, it might mean session expired
       if (status === 424 || status === 401) {
