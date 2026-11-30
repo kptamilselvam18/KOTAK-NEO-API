@@ -55,12 +55,13 @@ async function startServer() {
         const data = JSON.parse(message.toString());
         if (data.type === 'subscribe' && neoWs && neoWs.readyState === WebSocket.OPEN) {
           // Relay subscription to Kotak Neo
-          const subMsg = {
-            type: 'sub',
-            tokens: data.tokens,
-            depth: false
-          };
-          neoWs.send(JSON.stringify(subMsg));
+          const inputtoken = data.tokens
+            .map((token: string) => token.includes('|') ? token : `nse_fo|${token}`)
+            .join(',');
+          neoWs.send(JSON.stringify({
+            event: 'subscribeScripsLite',
+            inputtoken
+          }));
           console.log(`Subscribed to ${data.tokens.length} tokens`);
         }
       } catch (err) {
@@ -79,19 +80,25 @@ async function startServer() {
     if (neoWs) neoWs.close();
 
     // V2 WebSocket URL (usually static or provided in login)
-    const wsUrl = process.env.KOTAK_NEO_WS_URL ?? 'wss://neo-socket.kotaksecurities.com/';
+    const rawFeedUrl = session.feedUrl || process.env.KOTAK_NEO_WS_URL;
+    if (!rawFeedUrl) {
+      console.error('Kotak Neo login did not return feedUrl');
+      return;
+    }
+    const wsUrl = rawFeedUrl.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:');
     
-    neoWs = new WebSocket(wsUrl, {
-      headers: {
-        'Authorization': `Bearer ${session.token}`,
-        'sid': session.sid,
-        'neo-fin-key': 'neotradeapi'
-      }
-    });
+    neoWs = new WebSocket(wsUrl);
 
     neoWs.on('open', () => {
       console.log('Connected to Kotak Neo WebSocket');
-      // Send initial handshake if needed
+      neoWs?.send(JSON.stringify({
+        user: session.ucc,
+        auth: session.sid,
+        format: 'native_batch',
+        source: 'NEOTRADEAPI',
+        sdk_version: 1.1,
+        sdk_date: new Date().toISOString().slice(0, 10)
+      }));
     });
 
     neoWs.on('message', (data) => {
@@ -205,7 +212,9 @@ async function startServer() {
           token: response.data.data.token,
           sid: response.data.data.sid,
           baseUrl: response.data.data.baseUrl,
-          accessToken
+          feedUrl: response.data.data.feedUrl,
+          accessToken,
+          ucc: req.body.ucc
         };
         
         // Start background download of scrip master
@@ -330,7 +339,8 @@ async function startServer() {
         data: req.body,
         params: req.query,
         headers: {
-          'Authorization': `Bearer ${sessionData.token}`,
+          'Authorization': sessionData.accessToken,
+          'Auth': sessionData.token,
           'sid': sessionData.sid,
           'neo-fin-key': 'neotradeapi',
           'Content-Type': 'application/json'
