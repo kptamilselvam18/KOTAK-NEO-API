@@ -13,6 +13,8 @@ This project is a development prototype. It now includes scanner lifecycle fixes
 - A Kotak Neo account with the required login factors
 - Network access to Kotak Neo API endpoints
 
+The official Kotak Neo developer portal is [napi.kotaksecurities.com/devportal](https://napi.kotaksecurities.com/devportal/). Confirm the Login, MasterscripFiles, and Websocket API contracts there before live use.
+
 ## Local setup
 
 ```bash
@@ -33,9 +35,12 @@ The application asks for the access token, mobile number, password/UCC, TOTP, an
 - `npm test` runs the signal-generation tests.
 - `npm run build` builds the frontend.
 - `npm start` starts the server with `tsx`.
+- `docker build -t kotak-neo-api .` builds a production container.
+- `docker run --env-file .env -p 3000:3000 kotak-neo-api` runs it locally.
 
 ## Backend routes
 
+- `GET /api/health` reports server and session health.
 - `POST /api/login/step1` starts the Kotak Neo login flow.
 - `POST /api/login/step2` validates the MPIN and establishes an in-memory session.
 - `POST /api/logout` closes the WebSocket and clears the in-memory session.
