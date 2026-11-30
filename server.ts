@@ -302,8 +302,10 @@ async function startServer() {
           console.log(`Scrip master loaded: ${scripMaster.length} records`);
         });
 
-    } catch (error) {
-      console.error('Error downloading scrip master:', error);
+    } catch (error: any) {
+      const status = error.response?.status;
+      const message = error.response?.data?.message || error.message || 'unknown error';
+      console.error(`Error downloading scrip master [${status ?? 'network'}]: ${message}`);
       isDownloading = false;
       downloadProgress = 0;
     }
@@ -351,7 +353,7 @@ async function startServer() {
       const status = error.response?.status;
       const data = error.response?.data;
       
-      console.error(`Proxy Error [${status}] for ${url}:`, JSON.stringify(data));
+      console.error(`Proxy Error [${status}] for ${url}: ${data?.message || 'upstream request failed'}`);
       
       // If 424 or 401, it might mean session expired
       if (status === 424 || status === 401) {
