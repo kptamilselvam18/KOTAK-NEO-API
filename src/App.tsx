@@ -24,7 +24,7 @@ export default function App() {
   const [authStep, setAuthStep] = useState(1);
   const [credentials, setCredentials] = useState({
     mobileNumber: '',
-    password: '',
+    ucc: '',
     totp: '',
     accessToken: '',
     mpin: ''
@@ -258,7 +258,7 @@ export default function App() {
       setIsLoggedIn(false);
       setAuthStep(1);
       setViewData({ viewToken: '', viewSid: '' });
-      setCredentials({ mobileNumber: '', password: '', totp: '', accessToken: '', mpin: '' });
+      setCredentials({ mobileNumber: '', ucc: '', totp: '', accessToken: '', mpin: '' });
       setOptionChain([]);
       setQuotes({});
       setSignals([]);
@@ -377,14 +377,14 @@ export default function App() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-gray-500 uppercase mb-1.5 ml-1">Password / UCC</label>
+                <label className="block text-xs font-medium text-gray-500 uppercase mb-1.5 ml-1">Client Code / UCC</label>
                 <input 
                   type="password"
                   required
                   className="w-full bg-gray-950 border border-gray-800 rounded-xl px-4 py-3 focus:outline-none focus:border-blue-500 transition-colors"
                   placeholder="Your account password"
-                  value={credentials.password}
-                  onChange={e => setCredentials({...credentials, password: e.target.value})}
+                  value={credentials.ucc}
+                  onChange={e => setCredentials({...credentials, ucc: e.target.value})}
                 />
               </div>
               <div>
