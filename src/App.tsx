@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { Signal, Quote, Scrip } from './types';
+import { generateSignals } from './signalLogic';
 
 export default function App() {
   // Auth State
@@ -305,57 +306,19 @@ export default function App() {
     }
   }, [isScanning, symbol, selectedExpiry, strikeRange, refreshInterval, optionChain, quotes]);
 
-  const runSignalingLogic = (spot: number, atm: number, chain: any[], currentQuotes: Record<string, Quote>) => {
-    const newSignals: Signal[] = [];
-    
-    // Calculate SMA
-    const history = futuresHistoryRef.current;
-    const sma5 = history.length >= 5 ? history.slice(-5).reduce((a, b) => a + b, 0) / 5 : 0;
-    const sma8 = history.length >= 8 ? history.slice(-8).reduce((a, b) => a + b, 0) / 8 : 0;
+  const runSignalingLogic = (spot: number, _atm: number, chain: any[], currentQuotes: Record<string, Quote>) => {
+    const newSignals = generateSignals(
+      spot,
+      chain as Scrip[],
+      currentQuotes,
+      futuresHistoryRef.current,
+      signalsRef.current,
+    );
 
-    chain.forEach(scrip => {
-      const quote = currentQuotes[scrip.pSymbol];
-      if (!quote || quote.ltp === 0) return;
-
-      const strike = parseFloat(scrip.dStrikePrice);
-      const isCall = scrip.pOptionType === 'CE';
-      const isItm = isCall ? strike < atm : strike > atm;
-
-      if (!isItm) return;
-
-      const atmScrip = chain.find(s => parseFloat(s.dStrikePrice) === atm && s.pOptionType === scrip.pOptionType);
-      const atmQuote = atmScrip ? currentQuotes[atmScrip.pSymbol] : null;
-
-      if (!atmQuote || atmQuote.ltp === 0) return;
-
-      const itmDiff = quote.atp - quote.ltp;
-      const atmDiff = atmQuote.atp - atmQuote.ltp;
-
-      const conditions = {
-        spotAtp: isCall ? spot < quote.atp : spot > quote.atp,
-        relativeStrength: itmDiff < atmDiff,
-        momentum: isCall ? sma5 > sma8 : sma5 < sma8,
-        shortCovering: quote.oiChange < 0
-      };
-
-      if (Object.values(conditions).every(v => v)) {
-        const signalId = `${scrip.pSymbol}-${strike}-${scrip.pOptionType}`;
-        // Only add if not already in recent signals
-        if (!signalsRef.current.some(s => s.id.startsWith(signalId))) {
-          const signal: Signal = {
-            id: `${signalId}-${Date.now()}`,
-            strike,
-            type: isCall ? 'CALL' : 'PUT',
-            timestamp: format(new Date(), 'HH:mm:ss'),
-            conditions,
-            details: { itmDiff, atmDiff, sma5, sma8 }
-          };
-          newSignals.push(signal);
-          addNotification(`NEW SIGNAL: ${strike} ${signal.type}`, 'success');
-          addLog(`Signal Triggered: ${strike} ${signal.type}`);
-        }
-      }
-    });
+    for (const signal of newSignals) {
+      addNotification(`NEW SIGNAL: ${signal.strike} ${signal.type}`, 'success');
+      addLog(`Signal Triggered: ${signal.strike} ${signal.type}`);
+    }
 
     if (newSignals.length > 0) {
       const nextSignals = [...newSignals, ...signalsRef.current].slice(0, 20);
