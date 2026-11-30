@@ -271,7 +271,7 @@ async function startServer() {
     try {
       const pathsResponse = await axios.get(`${session.baseUrl}/script-details/1.0/masterscrip/file-paths`, {
         headers: {
-          'Authorization': `Bearer ${session.token}`,
+          'Authorization': session.accessToken,
           'sid': session.sid,
           'neo-fin-key': 'neotradeapi'
         }
