@@ -160,14 +160,14 @@ async function startServer() {
   });
 
   app.post('/api/login/step1', async (req, res) => {
-    const { mobileNumber, password, totp, accessToken } = req.body;
-    if (!mobileNumber || !password || !totp || !accessToken) {
-      return res.status(400).json({ message: 'mobileNumber, password, totp, and accessToken are required' });
+    const { mobileNumber, ucc, totp, accessToken } = req.body;
+    if (!mobileNumber || !ucc || !totp || !accessToken) {
+      return res.status(400).json({ message: 'mobileNumber, ucc, totp, and accessToken are required' });
     }
     try {
       const response = await axios.post('https://mis.kotaksecurities.com/login/1.0/tradeApiLogin', {
         mobileNumber,
-        password,
+        ucc,
         totp
       }, {
         headers: {
