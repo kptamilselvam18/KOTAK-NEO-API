@@ -16,14 +16,22 @@ async function startServer() {
   const server = http.createServer(app);
   const PORT = 3000;
 
-  app.use(express.json());
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '1mb' }));
   app.use(compression());
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
 
   // In-memory store
   let scripMaster: any[] = [];
   let isDownloading = false;
   let downloadProgress = 0;
   let sessionData: any = null;
+  let neoWsReconnectTimer: NodeJS.Timeout | null = null;
 
   // WebSocket Server for Frontend
   const wss = new WebSocketServer({ noServer: true });
@@ -110,8 +118,11 @@ async function startServer() {
     });
 
     neoWs.on('close', () => {
-      console.log('Neo WS Closed. Reconnecting...');
-      setTimeout(() => connectToNeoWs(session), 5000);
+      console.log('Neo WS Closed.');
+      if (sessionData) {
+        if (neoWsReconnectTimer) clearTimeout(neoWsReconnectTimer);
+        neoWsReconnectTimer = setTimeout(() => connectToNeoWs(session), 5000);
+      }
     });
   }
 
@@ -119,6 +130,7 @@ async function startServer() {
     // Simplified V2 Binary Parser (Example offsets)
     // Type 1 (LTP): [1 byte type, 4 bytes token, 4 bytes LTP]
     // Type 2 (Quotes): [1 byte type, 4 bytes token, 4 bytes LTP, 4 bytes ATP, 4 bytes OI, ...]
+    if (buffer.length < 9) return null;
     const type = buffer.readUInt8(0);
     if (type === 1) {
       return {
@@ -126,6 +138,7 @@ async function startServer() {
         ltp: buffer.readInt32LE(5) / 100
       };
     } else if (type === 2) {
+      if (buffer.length < 21) return null;
       return {
         token: buffer.readUInt32LE(1).toString(),
         ltp: buffer.readInt32LE(5) / 100,
@@ -140,6 +153,9 @@ async function startServer() {
   // API Routes
   app.post('/api/login/step1', async (req, res) => {
     const { mobileNumber, password, totp, accessToken } = req.body;
+    if (!mobileNumber || !password || !totp || !accessToken) {
+      return res.status(400).json({ message: 'mobileNumber, password, totp, and accessToken are required' });
+    }
     try {
       const response = await axios.post('https://mis.kotaksecurities.com/login/1.0/tradeApiLogin', {
         mobileNumber,
@@ -160,6 +176,9 @@ async function startServer() {
 
   app.post('/api/login/step2', async (req, res) => {
     const { mpin, viewToken, viewSid, accessToken } = req.body;
+    if (!mpin || !viewToken || !viewSid || !accessToken) {
+      return res.status(400).json({ message: 'mpin and temporary login tokens are required' });
+    }
     try {
       const response = await axios.post('https://mis.kotaksecurities.com/login/1.0/tradeApiValidate', {
         mpin
@@ -254,17 +273,40 @@ async function startServer() {
         .on('data', (data: any) => {
           results.push(data);
         })
+        .on('error', (error: Error) => {
+          isDownloading = false;
+          downloadProgress = 0;
+          console.error('Scrip master stream error:', error);
+        })
         .on('end', () => {
           scripMaster = results;
           isDownloading = false;
+          downloadProgress = 100;
           console.log(`Scrip master loaded: ${scripMaster.length} records`);
         });
 
     } catch (error) {
       console.error('Error downloading scrip master:', error);
       isDownloading = false;
+      downloadProgress = 0;
     }
   }
+
+  app.post('/api/logout', (_req, res) => {
+    if (neoWsReconnectTimer) {
+      clearTimeout(neoWsReconnectTimer);
+      neoWsReconnectTimer = null;
+    }
+    if (neoWs) {
+      neoWs.close();
+      neoWs = null;
+    }
+    sessionData = null;
+    scripMaster = [];
+    isDownloading = false;
+    downloadProgress = 0;
+    res.json({ ok: true });
+  });
 
   // Proxy for Kotak Neo APIs to avoid CORS
   app.all('/api/proxy/*', async (req, res) => {
